@@ -1,0 +1,1627 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ant Design 页面生成器 Ultimate v2.0</title>
+    <!-- React -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Tailwind -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- PrismJS -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" rel="stylesheet" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-jsx.min.js"></script>
+    <!-- Ant Design CSS (for basic styles) -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/antd/5.8.6/reset.min.css" rel="stylesheet" />
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: 'var(--primary-color)',
+                        'primary-hover': 'var(--primary-hover)',
+                        'bg-body': '#f0f2f5',
+                        'border-color': '#d9d9d9',
+                        'table-header': '#fafafa',
+                        'sidebar-dark': '#001529',
+                    },
+                    boxShadow: {
+                        'ant': '0 2px 0 rgba(0, 0, 0, 0.02)',
+                        'ant-popover': '0 3px 6px -4px rgba(0,0,0,0.12), 0 6px 16px 0 rgba(0,0,0,0.08), 0 9px 28px 8px rgba(0,0,0,0.05)'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        :root {
+            --primary-color: #1677ff;
+            --primary-hover: #4096ff;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        }
+
+        .ant-input:focus,
+        .ant-select:focus {
+            border-color: var(--primary-hover);
+            box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.1);
+            outline: none;
+        }
+
+        /* Tooltip Animation */
+        .tooltip-content {
+            visibility: hidden;
+            opacity: 0;
+            transition: opacity 0.2s;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .group:hover .tooltip-content {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        /* Code Modal */
+        .code-modal-overlay {
+            background: rgba(0, 0, 0, 0.45);
+        }
+
+        /* Dragging */
+        .dragging {
+            opacity: 0.5;
+            border: 2px dashed var(--primary-color);
+        }
+    </style>
+</head>
+
+<body class="h-screen overflow-hidden flex bg-gray-100">
+    <div id="root" class="w-full h-full"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // ————————————————————————————————
+        // 1. 智能引擎与工具函数
+        // ————————————————————————————————
+
+        const parseHeaders = (raw) => {
+            return raw.split(/[,，]/).map((h, index) => {
+                const trimH = h.trim();
+                if (!trimH) return null;
+                // Match: Name(Tooltip)[Type] or Name(Tooltip) or Name
+                // Types: Image, Date, Progress, Money, Tag, Text
+                const match = trimH.match(/^([^（(\[]+)(?:[（(]([^)）]+)[)）])?(?:\[([^\]]+)\])?$/);
+                if (match) {
+                    let key = match[1].trim();
+                    let label = key;
+                    let tooltip = match[2] ? match[2].trim() : null;
+                    let type = match[3] ? match[3].trim().toLowerCase() : 'text';
+
+                    // Auto-detect type if not specified
+                    if (type === 'text') {
+                        if (key.includes('图') || key.includes('像') || key.includes('Avatar')) type = 'image';
+                        else if (key.includes('进度') || key.includes('率')) type = 'progress';
+                        else if (key.includes('期间') || key.includes('范围')) type = 'daterange';
+                        else if (key.includes('时间') || key.includes('日期')) type = 'date';
+                        else if (key.includes('金') || key.includes('价') || key.includes('费') || key.includes('额')) type = 'money';
+                        else if (key.includes('状态')) type = 'tag';
+                    }
+
+                    return { id: `col_${index}`, key, label, tooltip, type };
+                }
+                return { id: `col_${index}`, key: trimH, label: trimH, tooltip: null, type: 'text' };
+            }).filter(Boolean);
+        };
+
+        const mockAI = {
+            names: ["张三", "李四", "王五", "赵六", "陈七"],
+            statuses: ["正常", "禁用", "异常"],
+            titles: ["2025年度公考冲刺班", "面试协议班", "遴选冲刺营"],
+            avatars: [
+                "https://api.dicebear.com/7.x/avataaars/svg?seed=Felix",
+                "https://api.dicebear.com/7.x/avataaars/svg?seed=Aneka",
+                "https://api.dicebear.com/7.x/avataaars/svg?seed=Bob",
+                "https://api.dicebear.com/7.x/avataaars/svg?seed=Cal"
+            ],
+
+            generateValue: (header) => {
+                const { type, key } = header;
+                if (type === 'image') return mockAI.avatars[Math.floor(Math.random() * mockAI.avatars.length)];
+                if (type === 'progress') return Math.floor(Math.random() * 100);
+                if (type === 'date') return `2025-11-${Math.floor(Math.random() * 30 + 1)} 10:00`;
+                if (type === 'daterange') return [`2025-11-01`, `2025-11-15`];
+                if (type === 'money') return (Math.random() * 5000 + 100).toFixed(2);
+                if (type === 'tag') return mockAI.statuses[Math.floor(Math.random() * mockAI.statuses.length)];
+
+                // Fallback text generation
+                if (key.includes("名") || key.includes("人")) return mockAI.names[Math.floor(Math.random() * mockAI.names.length)];
+                if (key.includes("课") || key.includes("班")) return mockAI.titles[Math.floor(Math.random() * mockAI.titles.length)];
+                if (key.includes("数") || key.includes("量")) return Math.floor(Math.random() * 100);
+                return `Data_${Math.floor(Math.random() * 1000)}`;
+            },
+
+            generateData: (headers, count = 12) => {
+                return Array.from({ length: count }).map((_, idx) => {
+                    const row = { id: idx + 1 };
+                    headers.forEach(h => row[h.key] = mockAI.generateValue(h));
+                    return row;
+                });
+            },
+
+            generateSiblings: (currentName) => {
+                const base = currentName.substring(0, 2);
+                return [`${base}概览`, `${base}配置`, `${base}日志`].filter(n => n !== currentName).slice(0, 2);
+            }
+        };
+
+        const generateSourceCode = (config, headers, mode, data) => {
+            if (mode === 'form') {
+                return generateFormCode(config, headers);
+            }
+            return generateTableCode(config, headers, data);
+        };
+
+        const generateTableCode = (config, headers, data) => {
+            const columnsCode = headers.map(h => {
+                let code = `    {\n      title: '${h.label}',\n      dataIndex: '${h.key}',\n      key: '${h.key}',`;
+                if (h.tooltip) code += `\n      tooltip: '${h.tooltip}',`;
+
+                // Filter logic: Only show search for configured filters
+                const filter = config.filters.find(f => f.label === h.label); // Simple matching by label for now, ideally by key
+                if (!filter) {
+                    code += `\n      hideInSearch: true,`;
+                }
+
+                if (h.type === 'money') code += `\n      align: 'right',\n      render: (val) => \`¥\${Number(val).toLocaleString()}\`,`;
+                else if (h.type === 'tag') code += `\n      render: (val) => <Tag color={val === '正常' ? 'success' : 'default'}>{val}</Tag>,`;
+                else if (h.type === 'image') code += `\n      render: (val) => <Avatar src={val} />,`;
+                else if (h.type === 'progress') code += `\n      render: (val) => <Progress percent={val} size="small" />,`;
+                else if (h.type === 'date') code += `\n      valueType: 'dateTime',`;
+                else if (h.type === 'daterange') code += `\n      valueType: 'dateRange',`;
+
+                code += `\n    },`;
+                return code;
+            }).join('\n');
+
+            const filtersComment = config.filters.map(f => {
+                return `    // 筛选: ${f.label} (${f.type}) ${f.options ? `- 选项: ${f.options}` : ''}`;
+            }).join('\n');
+
+            const actionsCode = config.actions.map(action => {
+                return `        <a key="${action.key}" onClick={() => message.info('${action.label}')} ${action.danger ? 'className="text-red-500"' : ''}>${action.label}</a>`;
+            }).join(',\n');
+
+            // Serialize data
+            const dataSourceStr = JSON.stringify(data, null, 2);
+
+            return `
+// 模拟数据
+const dataSource = ${dataSourceStr};
+
+// 侧边栏组件 (Simplified for standalone)
+const Sidebar = ({ menuPath }) => {
+    const parts = menuPath.split(/[-—]/);
+    return (
+        <div className="w-[200px] bg-white border-r border-gray-200 flex flex-col h-full">
+             <div className="h-16 flex items-center justify-center border-b border-gray-100">
+                <span className="font-bold text-lg text-primary"><i className="fa-solid fa-cube mr-2"></i>System</span>
+             </div>
+             <div className="p-4">
+                <div className="text-xs text-gray-400 mb-2">MENU</div>
+                {parts.map((p, i) => (
+                    <div key={i} className={\`py-2 px-3 rounded mb-1 text-sm \${i === parts.length - 1 ? 'bg-blue-50 text-primary font-medium' : 'text-gray-600 hover:bg-gray-50'}\`}>
+                        {p}
+                    </div>
+                ))}
+             </div>
+        </div>
+    );
+};
+
+const Page = () => {
+  const actionRef = useRef();
+  
+${filtersComment}
+
+  const columns = [
+${columnsCode}
+    {
+      title: '操作',
+      valueType: 'option',
+      render: (text, record, _, action) => [
+${actionsCode}
+      ],
+    },
+  ];
+
+  return (
+    <div className="flex h-screen bg-gray-50">
+        <Sidebar menuPath="${config.menuPath}" />
+        <div className="flex-1 flex flex-col overflow-hidden">
+            <header className="bg-white h-16 border-b border-gray-200 flex items-center px-6 justify-between shrink-0">
+                <h1 className="text-lg font-medium text-gray-800">${config.title}</h1>
+                <div className="flex items-center gap-2">
+                    <Avatar src="https://api.dicebear.com/7.x/avataaars/svg?seed=Admin" />
+                    <span className="text-sm text-gray-600">Admin</span>
+                </div>
+            </header>
+            <main className="flex-1 overflow-auto p-6">
+                <ProTable
+                columns={columns}
+                actionRef={actionRef}
+                cardBordered
+                dataSource={dataSource}
+                editable={{ type: 'multiple' }}
+                rowKey="id"
+                search={{ labelWidth: 'auto' }}
+                options={{ setting: { listsHeight: 400 } }}
+                pagination={{ pageSize: 10 }}
+                dateFormatter="string"
+                headerTitle="${config.title}"
+                ${config.showRowSelection ? 'rowSelection={{}}' : ''}
+                toolBarRender={() => [
+                    ${config.showNewButton ? '<Button key="button" icon={<PlusOutlined />} type="primary">新建</Button>,' : ''}
+                ]}
+                summary={(pageData) => {
+                    ${config.showSummary ? `
+                    let totalMoney = 0;
+                    // Simple summary logic
+                    return (
+                    <ProTable.Summary.Row>
+                        <ProTable.Summary.Cell index={0}>合计</ProTable.Summary.Cell>
+                        <ProTable.Summary.Cell index={1} colSpan={2}>
+                        (本页合计)
+                        </ProTable.Summary.Cell>
+                    </ProTable.Summary.Row>
+                    );` : 'return null;'}
+                }}
+                tableExtraRender={(_, data) => (
+                    <div className="flex gap-4 mb-4 overflow-x-auto pb-2">
+                    ${config.cardFields && config.cardFields.map(f => `
+                    <div className="bg-white p-4 rounded border shadow-sm flex-1 min-w-[200px]">
+                        <div className="text-gray-500 text-xs">${f}</div>
+                        <div className="text-2xl font-bold mt-1">123,456</div>
+                    </div>`).join('\n           ')}
+                    </div>
+                )}
+                />
+            </main>
+        </div>
+    </div>
+  );
+};`;
+        };
+
+        const generateVueCode = (config, headers, mode, data) => {
+            if (mode === 'form') {
+                // Vue 2 + Element UI Form Generator
+                const formItems = headers.map(h => {
+                    let item = `      <el-form-item label="${h.label}" prop="${h.key}">\n`;
+                    if (h.type === 'date') item += `        <el-date-picker v-model="form.${h.key}" type="datetime" placeholder="选择日期时间" style="width: 100%;"></el-date-picker>\n`;
+                    else if (h.type === 'daterange') item += `        <el-date-picker v-model="form.${h.key}" type="daterange" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 100%;"></el-date-picker>\n`;
+                    else if (h.type === 'money') item += `        <el-input-number v-model="form.${h.key}" :precision="2" :step="0.1" style="width: 100%;"></el-input-number>\n`;
+                    else if (h.type === 'tag') item += `        <el-select v-model="form.${h.key}" placeholder="请选择" style="width: 100%;">\n          <el-option label="正常" value="正常"></el-option>\n          <el-option label="禁用" value="禁用"></el-option>\n        </el-select>\n`;
+                    else if (h.type === 'progress') item += `        <el-slider v-model="form.${h.key}"></el-slider>\n`;
+                    else if (h.type === 'image') item += `        <el-upload action="#" list-type="picture-card" :auto-upload="false">\n          <i class="el-icon-plus"></i>\n        </el-upload>\n`;
+                    else item += `        <el-input v-model="form.${h.key}" placeholder="请输入${h.label}"></el-input>\n`;
+                    item += `      </el-form-item>`;
+                    return item;
+                }).join('\n');
+
+                const rules = headers.reduce((acc, h) => {
+                    acc.push(`        ${h.key}: [{ required: true, message: '请输入${h.label}', trigger: 'blur' }]`);
+                    return acc;
+                }, []).join(',\n');
+
+                return `<template>
+  <div class="app-container">
+    <el-form :model="form" :rules="rules" ref="form" label-width="100px">
+${formItems}
+      <el-form-item>
+        <el-button type="primary" @click="submitForm('form')">立即创建</el-button>
+        <el-button @click="resetForm('form')">重置</el-button>
+      </el-form-item>
+    </el-form>
+  </div>
+</template>
+
+<script>
+export default {
+  data() {
+    return {
+      form: {
+        ${headers.map(h => `${h.key}: ${h.type === 'progress' || h.type === 'money' ? 0 : "''"}`).join(',\n        ')}
+      },
+      rules: {
+${rules}
+      }
+    };
+  },
+  methods: {
+    submitForm(formName) {
+      this.$refs[formName].validate((valid) => {
+        if (valid) {
+          alert('submit!');
+        } else {
+          console.log('error submit!!');
+          return false;
+        }
+      });
+    },
+    resetForm(formName) {
+      this.$refs[formName].resetFields();
+    }
+  }
+}
+<\/script>`;
+            }
+
+            // Vue 2 + Element UI Table Generator
+
+            // 1. Filters
+            const filterInputs = config.filters.map(f => {
+                if (f.type === 'select' || f.type === 'tag') {
+                    return `      <el-select v-model="listQuery.${f.label}" placeholder="${f.label}" clearable style="width: 120px" class="filter-item">
+        ${(f.options ? f.options.split(/[,，]/) : ['正常', '禁用']).map(o => `<el-option label="${o.trim()}" value="${o.trim()}" />`).join('\n        ')}
+      </el-select>`;
+                } else if (f.type === 'date' || f.type === 'daterange') {
+                    return `      <el-date-picker v-model="listQuery.${f.label}" type="daterange" range-separator="-" start-placeholder="开始" end-placeholder="结束" style="width: 240px" class="filter-item" />`;
+                }
+                return `      <el-input v-model="listQuery.${f.label}" placeholder="${f.label}" style="width: 200px;" class="filter-item" @keyup.enter.native="handleFilter" />`;
+            }).join('\n');
+
+            // 2. Summary Cards
+            let summaryCards = '';
+            if (config.cardFields && config.cardFields.length > 0) {
+                const cards = config.cardFields.map(f => {
+                    return `      <el-col :span="${Math.floor(24 / Math.min(config.cardFields.length, 4))}" class="card-panel-col">
+        <div class="card-panel">
+          <div class="card-panel-description">
+            <div class="card-panel-text">${f}</div>
+            <span class="card-panel-num">123,456</span>
+          </div>
+        </div>
+      </el-col>`;
+                }).join('\n');
+                summaryCards = `    <el-row :gutter="40" class="panel-group">
+${cards}
+    </el-row>`;
+            }
+
+            const columns = headers.map(h => {
+                let col = `      <el-table-column prop="${h.key}" label="${h.label}"`;
+
+                // Special handling for width or alignment
+                if (h.type === 'money') col += ` align="right"`;
+
+                // Custom templates
+                if (h.type === 'tag') {
+                    col += `>
+        <template slot-scope="scope">
+          <el-tag :type="scope.row.${h.key} === '正常' ? 'success' : 'info'">{{ scope.row.${h.key} }}</el-tag>
+        </template>
+      </el-table-column>`;
+                } else if (h.type === 'image') {
+                    col += `>
+        <template slot-scope="scope">
+          <el-avatar :src="scope.row.${h.key}" size="small"></el-avatar>
+        </template>
+      </el-table-column>`;
+                } else if (h.type === 'progress') {
+                    col += ` width="200">
+        <template slot-scope="scope">
+          <el-progress :percentage="scope.row.${h.key}"></el-progress>
+        </template>
+      </el-table-column>`;
+                } else if (h.type === 'money') {
+                    col += `>
+        <template slot-scope="scope">
+          ¥{{ scope.row.${h.key} }}
+        </template>
+      </el-table-column>`;
+                } else {
+                    col += `></el-table-column>`;
+                }
+                return col;
+            }).join('\n');
+
+            const actionsCode = config.actions.map(action => {
+                return `          <el-button type="text" size="small" ${action.danger ? 'class="text-danger"' : ''} @click="handleAction('${action.key}', scope.row)">${action.label}</el-button>`;
+            }).join('\n');
+
+            return `<template>
+  <div class="app-container">
+${summaryCards}
+    <div class="filter-container" style="margin-bottom: 20px;">
+${filterInputs}
+      <el-button class="filter-item" type="primary" icon="el-icon-search" @click="handleFilter">
+        搜索
+      </el-button>
+      ${config.showNewButton ? '<el-button class="filter-item" style="margin-left: 10px;" type="primary" icon="el-icon-edit" @click="handleCreate">新建</el-button>' : ''}
+    </div>
+
+    <el-table
+      :data="list"
+      border
+      fit
+      highlight-current-row
+      style="width: 100%"
+      ${config.showRowSelection ? '@selection-change="handleSelectionChange"' : ''}>
+      ${config.showRowSelection ? '<el-table-column type="selection" width="55" align="center"></el-table-column>' : ''}
+${columns}
+      <el-table-column label="操作" align="center" width="230" class-name="small-padding fixed-width">
+        <template slot-scope="scope">
+${actionsCode}
+        </template>
+      </el-table-column>
+    </el-table>
+  </div>
+</template>
+
+<script>
+export default {
+  data() {
+    return {
+      list: ${JSON.stringify(data, null, 2)},
+      listQuery: {
+        ${config.filters.map(f => `${f.label}: undefined`).join(',\n        ')}
+      },
+      multipleSelection: []
+    }
+  },
+  methods: {
+    handleFilter() {
+      this.$message({
+        message: '搜索功能演示',
+        type: 'info'
+      });
+    },
+    handleCreate() {
+      this.$message({
+        message: '点击了新建',
+        type: 'info'
+      });
+    },
+    handleAction(key, row) {
+      this.$message({
+        message: '点击了' + key + ' - ' + row.id,
+        type: key === 'delete' ? 'warning' : 'info'
+      });
+    },
+    handleSelectionChange(val) {
+      this.multipleSelection = val;
+    }
+  }
+}
+<\/script>
+
+<style scoped>
+.filter-container {
+  padding-bottom: 10px;
+}
+.filter-item {
+  display: inline-block;
+  vertical-align: middle;
+  margin-bottom: 10px;
+  margin-right: 10px;
+}
+.panel-group {
+  margin-top: 18px;
+}
+.card-panel-col {
+  margin-bottom: 32px;
+}
+.card-panel {
+  height: 108px;
+  cursor: pointer;
+  font-size: 12px;
+  position: relative;
+  overflow: hidden;
+  color: #666;
+  background: #fff;
+  box-shadow: 4px 4px 40px rgba(0, 0, 0, .05);
+  border-color: rgba(0, 0, 0, .05);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-panel-description {
+  font-weight: bold;
+  margin: 26px;
+  margin-left: 0px;
+}
+.card-panel-text {
+  line-height: 18px;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 16px;
+  margin-bottom: 12px;
+}
+.card-panel-num {
+  font-size: 20px;
+}
+.text-danger {
+  color: #F56C6C;
+}
+</style>`;
+        };
+
+        const generateFormCode = (config, headers) => {
+            const formItems = headers.map(h => {
+                let component = `    <ProFormText name="${h.key}" label="${h.label}" placeholder="请输入${h.label}" />`;
+                if (h.type === 'date') component = `    <ProFormDateTimePicker name="${h.key}" label="${h.label}" />`;
+                if (h.type === 'daterange') component = `    <ProFormDateRangePicker name="${h.key}" label="${h.label}" />`;
+                if (h.type === 'money') component = `    <ProFormMoney name="${h.key}" label="${h.label}" />`;
+                if (h.type === 'tag') component = `    <ProFormSelect name="${h.key}" label="${h.label}" options={['正常', '禁用']} />`;
+                if (h.type === 'progress') component = `    <ProFormSlider name="${h.key}" label="${h.label}" />`;
+                if (h.type === 'image') component = `    <ProFormUploadButton name="${h.key}" label="${h.label}" />`;
+
+                if (h.tooltip) component = component.replace(' />', ` tooltip="${h.tooltip}" />`);
+                return component;
+            }).join('\n');
+
+            return `import React from 'react';
+import { ProForm, ProFormText, ProFormMoney, ProFormSelect, ProFormDateTimePicker, ProFormSlider, ProFormUploadButton } from '@ant-design/pro-components';
+import { message } from 'antd';
+
+export default () => {
+  return (
+    <ProForm
+      onFinish={async (values) => {
+        console.log(values);
+        message.success('提交成功');
+      }}
+      submitter={{
+        searchConfig: {
+          submitText: '保存',
+          resetText: '重置',
+        },
+      }}
+    >
+${formItems}
+    </ProForm>
+  );
+};`;
+        }
+
+        const wrapInHtml = (componentCode) => {
+            // Strip import statements
+            const codeBody = componentCode
+                .split('\n')
+                .filter(line => !line.trim().startsWith('import '))
+                .join('\n')
+                .replace('export default () =>', 'const Page = () =>');
+
+            return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generated Page</title>
+    <!-- React -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin><\/script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin><\/script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"><\/script>
+    <!-- Tailwind -->
+    <script src="https://cdn.tailwindcss.com"><\/script>
+    <!-- Ant Design -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/antd/5.8.6/reset.min.css" rel="stylesheet" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.9/dayjs.min.js"><\/script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/antd/5.8.6/antd.min.js"><\/script>
+    <script src="https://unpkg.com/@ant-design/icons/dist/index.umd.js"><\/script>
+    <script src="https://unpkg.com/@ant-design/pro-components/dist/pro-components.min.js"><\/script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="bg-gray-50 p-6">
+    <div id="root"></div>
+    <script type="text/babel">
+        const { useState, useRef, useEffect, useMemo } = React;
+        const { Button, Tag, Tooltip, Avatar, Progress, message } = antd;
+        const { ProTable, ProForm, ProFormText, ProFormMoney, ProFormSelect, ProFormDateTimePicker, ProFormSlider, ProFormUploadButton, ProFormDateRangePicker } = ProComponents;
+        const { PlusOutlined } = icons || window.icons || {}; 
+
+        ${codeBody}
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<Page />);
+    <\/script>
+</body>
+</html>`;
+        };
+
+        // ————————————————————————————————
+        // 2. UI 组件
+        // ————————————————————————————————
+
+        function CodeModal({ isOpen, onClose, code }) {
+            if (!isOpen) return null;
+            useEffect(() => { if (window.Prism) window.Prism.highlightAll(); }, [code]);
+            const copyToClipboard = () => { navigator.clipboard.writeText(code); alert("代码已复制到剪贴板"); };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center code-modal-overlay backdrop-blur-sm p-10">
+                    <div className="bg-white w-full max-w-4xl h-[80vh] rounded-lg shadow-2xl flex flex-col overflow-hidden animate-fade-in">
+                        <div className="flex justify-between items-center px-6 py-4 border-b bg-gray-50">
+                            <h3 className="font-bold text-gray-700">生成代码</h3>
+                            <button onClick={onClose} className="text-gray-400 hover:text-red-500 text-xl">&times;</button>
+                        </div>
+                        <div className="flex-1 overflow-auto bg-[#2d2d2d] p-6 relative">
+                            <pre><code className="language-jsx text-sm font-mono">{code}</code></pre>
+                        </div>
+                        <div className="p-4 border-t bg-gray-50 flex justify-end gap-3">
+                            <button onClick={onClose} className="px-4 py-2 text-gray-600 hover:bg-gray-200 rounded transition">关闭</button>
+                            <button onClick={copyToClipboard} className="px-4 py-2 bg-primary text-white rounded hover:bg-primary-hover transition shadow-sm">
+                                <i className="fa-regular fa-copy mr-2"></i>复制全部代码
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function MockModal({ isOpen, onClose, title, headers }) {
+            if (!isOpen) return null;
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center code-modal-overlay backdrop-blur-sm">
+                    <div className="bg-white w-[500px] rounded-lg shadow-2xl flex flex-col overflow-hidden animate-fade-in">
+                        <div className="flex justify-between items-center px-6 py-4 border-b">
+                            <h3 className="font-bold text-gray-700">{title}</h3>
+                            <button onClick={onClose} className="text-gray-400 hover:text-red-500">&times;</button>
+                        </div>
+                        <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
+                            {headers.map(h => (
+                                <div key={h.key}>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">{h.label}</label>
+                                    <input type="text" className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary outline-none" placeholder={`请输入${h.label}`} />
+                                </div>
+                            ))}
+                        </div>
+                        <div className="p-4 border-t bg-gray-50 flex justify-end gap-3">
+                            <button onClick={onClose} className="px-4 py-2 text-gray-600 hover:bg-gray-200 rounded transition text-sm">取消</button>
+                            <button onClick={() => { alert('模拟保存成功！'); onClose(); }} className="px-4 py-2 bg-primary text-white rounded hover:bg-primary-hover transition shadow-sm text-sm">保存</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function AntTooltip({ text, children }) {
+            const [visible, setVisible] = useState(false);
+            const [pos, setPos] = useState({ top: 0, left: 0 });
+            const triggerRef = useRef(null);
+
+            const handleMouseEnter = () => {
+                if (triggerRef.current) {
+                    const rect = triggerRef.current.getBoundingClientRect();
+                    setPos({
+                        top: rect.top - 10, // 10px offset above
+                        left: rect.left + rect.width / 2
+                    });
+                    setVisible(true);
+                }
+            };
+
+            return (
+                <>
+                    <div
+                        ref={triggerRef}
+                        className="inline-block cursor-help"
+                        onMouseEnter={handleMouseEnter}
+                        onMouseLeave={() => setVisible(false)}
+                    >
+                        {children}
+                    </div>
+                    {visible && ReactDOM.createPortal(
+                        <div
+                            className="fixed z-[9999] px-3 py-1.5 text-xs text-white bg-black bg-opacity-80 rounded shadow-ant-popover whitespace-nowrap pointer-events-none transition-opacity duration-200"
+                            style={{
+                                top: pos.top,
+                                left: pos.left,
+                                transform: 'translate(-50%, -100%)'
+                            }}
+                        >
+                            {text}
+                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-black/80"></div>
+                        </div>,
+                        document.body
+                    )}
+                </>
+            );
+        }
+
+        function DualSidebar({ menuPath }) {
+            const [l1, l2, l3] = useMemo(() => {
+                const parts = menuPath.split(/[-—]/).map(s => s.trim());
+                return [parts[0] || "一级", parts[1] || "二级", parts[2] || "三级"];
+            }, [menuPath]);
+            const l2Siblings = useMemo(() => ["流水统计", l2, "销售计划"], [l2]);
+            const l3Siblings = useMemo(() => {
+                const others = mockAI.generateSiblings(l3);
+                return [others[0], l3, others[1]].filter(Boolean);
+            }, [l3]);
+
+            return (
+                <div className="h-full flex shrink-0 shadow-xl z-10">
+                    <div className="w-[64px] bg-sidebar-dark flex flex-col items-center py-4 space-y-6 text-gray-400">
+                        <div className="w-8 h-8 bg-white/10 rounded flex items-center justify-center mb-2">
+                            <i className="fa-solid fa-cube text-white text-xl"></i>
+                        </div>
+                        {["首页", "教务", "师资", "教研"].map((item, i) => (
+                            <div key={i} className="flex flex-col items-center gap-1 cursor-pointer hover:text-white w-full py-2">
+                                <i className={`fa-solid ${['fa-house', 'fa-book', 'fa-user-tie', 'fa-flask'][i]} text-lg`}></i>
+                                <span className="text-[10px] scale-90">{item}</span>
+                            </div>
+                        ))}
+                        <div className="flex flex-col items-center gap-1 cursor-pointer bg-primary w-full py-2 text-white">
+                            <i className="fa-regular fa-gem text-lg"></i>
+                            <span className="text-[10px] font-medium">{l1}</span>
+                        </div>
+                    </div>
+                    <div className="w-[180px] bg-white border-r border-gray-200 flex flex-col py-6 overflow-y-auto">
+                        <h2 className="px-6 text-xl font-medium text-slate-800 mb-6">{l1}</h2>
+                        <div className="space-y-2">
+                            {l2Siblings.map((item, idx) => {
+                                const isActiveGroup = item === l2;
+                                return (
+                                    <div key={idx}>
+                                        <div className={`px-6 py-2 flex justify-between items-center cursor-pointer ${isActiveGroup ? 'text-gray-800 font-medium' : 'text-gray-500'}`}>
+                                            <span>{item}</span>
+                                            <i className={`fa-solid fa-chevron-down text-xs transition-transform ${isActiveGroup ? '' : '-rotate-90 text-gray-300'}`}></i>
+                                        </div>
+                                        {isActiveGroup && (
+                                            <div className="mt-1 mb-2">
+                                                {l3Siblings.map((subItem, subIdx) => (
+                                                    <div key={subIdx} className={`pl-10 pr-4 py-2 text-sm cursor-pointer border-r-2 transition-colors ${subItem === l3 ? 'bg-blue-50 text-primary border-primary font-medium' : 'text-gray-500 hover:text-primary border-transparent'}`}>
+                                                        {subItem}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function TablePreview({ config, data, headers, onAction }) {
+            const [page, setPage] = useState(1);
+            const pageSize = 10;
+
+            const pageData = useMemo(() => {
+                const start = (page - 1) * pageSize;
+                return data.slice(start, start + pageSize);
+            }, [data, page]);
+
+            const summaryData = useMemo(() => {
+                if (!config.showSummary) return null;
+                const totals = {};
+                headers.forEach(h => {
+                    if (h.type === 'money' || h.key.includes('数') || h.key.includes('量')) {
+                        const sum = pageData.reduce((acc, row) => {
+                            const val = parseFloat(String(row[h.key]).replace(/[^0-9.-]+/g, ""));
+                            return acc + (isNaN(val) ? 0 : val);
+                        }, 0);
+                        totals[h.key] = sum;
+                    }
+                });
+                return totals;
+            }, [pageData, headers, config.showSummary]);
+
+            const cardData = useMemo(() => {
+                if (!config.cardFields || config.cardFields.length === 0) return null;
+                const totals = {};
+                config.cardFields.forEach(key => {
+                    const h = headers.find(h => h.key === key);
+                    if (!h) return;
+                    if (h.type === 'money' || key.includes('数') || key.includes('量')) {
+                        totals[key] = data.reduce((acc, row) => {
+                            const val = parseFloat(String(row[key]).replace(/[^0-9.-]+/g, ""));
+                            return acc + (isNaN(val) ? 0 : val);
+                        }, 0);
+                    } else {
+                        totals[key] = data.length; // Count for non-numeric
+                    }
+                });
+                return totals;
+            }, [data, config.cardFields, headers]);
+
+            return (
+                <div className="flex-1 overflow-y-auto p-6">
+                    {/* 筛选区预览 */}
+                    <div className="bg-white p-5 rounded-sm shadow-ant border border-border-color mb-4">
+                        <div className="flex flex-wrap gap-4 items-end">
+                            {config.filters.map(f => {
+                                const opts = f.options ? f.options.split(/[,，]/).map(o => o.trim()) : ["全部", "选项1"];
+                                if (f.type === 'tabs') {
+                                    return (
+                                        <div key={f.id} className="w-full flex items-start text-sm border-b border-dashed border-gray-100 pb-2 last:border-0 last:pb-0">
+                                            <span className="text-gray-500 w-20 pt-1">{f.label}：</span>
+                                            <div className="flex flex-wrap gap-2 flex-1">
+                                                {opts.map((opt, i) => (
+                                                    <span key={i} className={`cursor-pointer px-2 py-1 rounded transition text-xs ${i === 0 ? 'bg-blue-50 text-primary' : 'text-gray-600 hover:text-primary hover:bg-gray-50'}`}>
+                                                        {opt}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    );
+                                }
+                                return (
+                                    <div key={f.id}>
+                                        <label className="block text-xs text-gray-500 mb-1">{f.label}</label>
+                                        {f.type === 'select' ? (
+                                            <select className="ant-select border border-border-color rounded px-2 py-1 text-sm bg-white min-w-[120px]">
+                                                {opts.map((o, i) => <option key={i}>{o}</option>)}
+                                            </select>
+                                        ) : f.type === 'daterange' ? (
+                                            <div className="flex items-center gap-1">
+                                                <input type="date" className="ant-input border border-border-color rounded px-2 py-1 text-sm w-32" />
+                                                <span className="text-gray-400">-</span>
+                                                <input type="date" className="ant-input border border-border-color rounded px-2 py-1 text-sm w-32" />
+                                            </div>
+                                        ) : (
+                                            <input type="text" placeholder="请输入" className="ant-input border border-border-color rounded px-3 py-1 text-sm w-40" />
+                                        )}
+                                    </div>
+                                )
+                            })}
+                            <button className="bg-primary text-white px-4 py-1 rounded text-sm h-[30px] hover:bg-primary-hover shadow-sm mb-px">查询</button>
+                        </div>
+                    </div>
+
+                    {/* 数据卡片 */}
+                    {cardData && (
+                        <div className="flex gap-4 mb-4 overflow-x-auto pb-2">
+                            {config.cardFields.map(key => {
+                                const h = headers.find(h => h.key === key);
+                                return (
+                                    <div key={key} className="bg-white p-4 rounded-sm shadow-ant border border-border-color flex-1 min-w-[200px]">
+                                        <div className="text-gray-500 text-xs mb-1">{h ? h.label : key}</div>
+                                        <div className="text-2xl font-bold text-gray-800 font-mono">
+                                            {h && h.type === 'money' ? '¥' : ''}
+                                            {cardData[key] ? cardData[key].toLocaleString() : '-'}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    <div className="bg-white border border-border-color rounded-sm shadow-ant overflow-hidden">
+                        <div className="p-4 border-b flex justify-between items-center">
+                            <h3 className="font-medium text-gray-800">{config.title}</h3>
+                            {config.showNewButton && (
+                                <button onClick={() => onAction('new')} className="bg-primary text-white px-3 py-1.5 rounded text-sm hover:bg-primary-hover flex items-center gap-1">
+                                    <i className="fa-solid fa-plus"></i> 新建
+                                </button>
+                            )}
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm text-left border-collapse">
+                                <thead className="bg-table-header">
+                                    <tr>
+                                        {config.showRowSelection && <th className="px-4 py-3 border-b w-10"><input type="checkbox" /></th>}
+                                        {headers.map((h, i) => (
+                                            <th key={i} className="px-4 py-3 border-b font-medium text-gray-700 whitespace-nowrap">
+                                                <div className="flex items-center gap-1">
+                                                    {h.label}
+                                                    {h.tooltip && (
+                                                        <AntTooltip text={h.tooltip}>
+                                                            <i className="fa-regular fa-circle-question text-gray-400 hover:text-gray-600 cursor-help text-xs"></i>
+                                                        </AntTooltip>
+                                                    )}
+                                                </div>
+                                            </th>
+                                        ))}
+                                        <th className="px-4 py-3 border-b text-right">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="text-gray-700">
+                                    {pageData.map((row, idx) => (
+                                        <tr key={idx} className="hover:bg-blue-50/30 border-b border-gray-100 last:border-0">
+                                            {config.showRowSelection && <td className="px-4 py-3 text-center"><input type="checkbox" /></td>}
+                                            {headers.map((h, i) => (
+                                                <td key={i} className="px-4 py-3 whitespace-nowrap">
+                                                    {h.type === 'tag' ? (
+                                                        <span className={`px-2 py-0.5 rounded text-xs border ${row[h.key] === '正常' ? 'bg-green-50 text-green-600 border-green-100' : 'bg-gray-50 text-gray-500'}`}>{row[h.key]}</span>
+                                                    ) : h.type === 'money' ? (
+                                                        <span className="font-mono text-gray-900">¥{Number(row[h.key]).toLocaleString()}</span>
+                                                    ) : h.type === 'image' ? (
+                                                        <img src={row[h.key]} className="w-8 h-8 rounded-full border" />
+                                                    ) : h.type === 'progress' ? (
+                                                        <div className="w-24 bg-gray-200 rounded-full h-2.5">
+                                                            <div className="bg-primary h-2.5 rounded-full" style={{ width: `${row[h.key]}%` }}></div>
+                                                        </div>
+                                                    ) : h.type === 'daterange' && Array.isArray(row[h.key]) ? (
+                                                        <span>{row[h.key][0]} ~ {row[h.key][1]}</span>
+                                                    ) : row[h.key]}
+                                                </td>
+                                            ))}
+                                            <td className="px-4 py-3 text-right text-primary">
+                                                {config.actions.map(action => (
+                                                    <a key={action.key} className={`hover:underline mr-2 cursor-pointer ${action.danger ? 'text-red-500' : ''}`} onClick={() => onAction(action.key)}>{action.label}</a>
+                                                ))}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                                {config.showSummary && summaryData && (
+                                    <tfoot className="bg-[#fafafa] border-t-2 border-gray-200 font-bold text-gray-800">
+                                        <tr>
+                                            <td className="px-4 py-3 text-center">-</td>
+                                            <td className="px-4 py-3">合计</td>
+                                            {headers.slice(1).map((h, i) => (
+                                                <td key={i} className="px-4 py-3 whitespace-nowrap">
+                                                    {summaryData[h.key] ? (
+                                                        <span className="font-mono">
+                                                            {h.type === 'money' ? '¥' : ''}
+                                                            {summaryData[h.key].toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                                                        </span>
+                                                    ) : '-'}
+                                                </td>
+                                            ))}
+                                            <td className="px-4 py-3"></td>
+                                        </tr>
+                                    </tfoot>
+                                )}
+                            </table>
+                        </div>
+                        {/* 分页 */}
+                        <div className="p-4 border-t flex justify-end items-center gap-2">
+                            <span className="text-xs text-gray-500">共 {data.length} 条</span>
+                            <button
+                                onClick={() => setPage(p => Math.max(1, p - 1))}
+                                disabled={page === 1}
+                                className="w-8 h-8 flex items-center justify-center border rounded hover:border-primary hover:text-primary disabled:opacity-50 disabled:hover:border-gray-300 disabled:hover:text-gray-500 transition"
+                            >
+                                <i className="fa-solid fa-chevron-left text-xs"></i>
+                            </button>
+                            <span className="text-sm font-medium text-primary">{page}</span>
+                            <button
+                                onClick={() => setPage(p => Math.min(Math.ceil(data.length / pageSize), p + 1))}
+                                disabled={page >= Math.ceil(data.length / pageSize)}
+                                className="w-8 h-8 flex items-center justify-center border rounded hover:border-primary hover:text-primary disabled:opacity-50 disabled:hover:border-gray-300 disabled:hover:text-gray-500 transition"
+                            >
+                                <i className="fa-solid fa-chevron-right text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div >
+            );
+        }
+
+        function FormPreview({ config, headers }) {
+            return (
+                <div className="flex-1 overflow-y-auto p-6 flex justify-center">
+                    <div className="bg-white p-8 rounded-lg shadow-lg border border-gray-200 w-full max-w-2xl">
+                        <h2 className="text-xl font-bold mb-6 text-gray-800 border-b pb-4">新建 {config.title}</h2>
+                        <div className="space-y-5">
+                            {headers.map(h => (
+                                <div key={h.key} className="grid grid-cols-4 gap-4 items-center">
+                                    <label className="text-right text-sm font-medium text-gray-700">
+                                        {h.label}
+                                        {h.tooltip && <i className="fa-regular fa-circle-question ml-1 text-gray-400" title={h.tooltip}></i>}
+                                    </label>
+                                    <div className="col-span-3">
+                                        {h.type === 'date' ? (
+                                            <input type="datetime-local" className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary outline-none" />
+                                        ) : h.type === 'daterange' ? (
+                                            <div className="flex items-center gap-2">
+                                                <input type="date" className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary outline-none" />
+                                                <span className="text-gray-400">~</span>
+                                                <input type="date" className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary outline-none" />
+                                            </div>
+                                        ) : h.type === 'tag' ? (
+                                            <select className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary outline-none bg-white">
+                                                <option>正常</option><option>禁用</option>
+                                            </select>
+                                        ) : h.type === 'progress' ? (
+                                            <input type="range" className="w-full accent-primary" />
+                                        ) : h.type === 'image' ? (
+                                            <div className="border border-dashed border-gray-300 rounded p-4 text-center text-gray-500 hover:border-primary cursor-pointer">
+                                                <i className="fa-solid fa-cloud-arrow-up text-xl mb-1"></i><br />点击上传
+                                            </div>
+                                        ) : (
+                                            <input type="text" className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary outline-none" placeholder={`请输入${h.label}`} />
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                            <div className="pt-6 flex justify-center gap-4">
+                                <button className="px-6 py-2 border border-gray-300 rounded text-gray-600 hover:border-gray-400">重置</button>
+                                <button className="px-6 py-2 bg-primary text-white rounded hover:bg-primary-hover shadow-md">提交</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function FieldManagerModal({ isOpen, onClose, headersRaw, onSave }) {
+            const [fields, setFields] = useState([]);
+
+            useEffect(() => {
+                if (isOpen) {
+                    const parsed = parseHeaders(headersRaw);
+                    setFields(parsed.map(p => ({ ...p, id: Date.now() + Math.random() })));
+                }
+            }, [isOpen, headersRaw]);
+
+            const addField = () => {
+                setFields([...fields, { id: Date.now(), label: "新字段", key: `field_${Date.now()}`, type: "text", tooltip: "" }]);
+            };
+
+            const removeField = (index) => {
+                setFields(fields.filter((_, i) => i !== index));
+            };
+
+            const updateField = (index, key, value) => {
+                const newFields = [...fields];
+                newFields[index][key] = value;
+                // Auto-update key if label changes and key looks auto-generated or empty
+                if (key === 'label') {
+                    // Simple heuristic: if key is empty or same as old label, update it? 
+                    // Actually, let's keep key independent or auto-generate if needed. 
+                    // For simplicity, we won't auto-sync key to label to avoid overwriting user intent.
+                    // But we should ensure key is set.
+                    if (!newFields[index].key) newFields[index].key = value;
+                }
+                setFields(newFields);
+            };
+
+            const moveField = (index, direction) => {
+                const targetIndex = index + direction;
+                if (targetIndex < 0 || targetIndex >= fields.length) return;
+                const newFields = [...fields];
+                [newFields[index], newFields[targetIndex]] = [newFields[targetIndex], newFields[index]];
+                setFields(newFields);
+            };
+
+            const handleSave = () => {
+                // Serialize back to string
+                // Format: Label(Tooltip)[Type]
+                const raw = fields.map(f => {
+                    let str = f.label;
+                    if (f.tooltip) str += `(${f.tooltip})`;
+                    if (f.type !== 'text') str += `[${f.type}]`;
+                    return str;
+                }).join(', ');
+                onSave(raw);
+                onClose();
+            };
+
+            if (!isOpen) return null;
+
+            return (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+                    <div className="bg-white rounded-lg shadow-xl w-[1000px] max-h-[80vh] flex flex-col">
+                        <div className="flex justify-between items-center p-4 border-b">
+                            <h3 className="text-lg font-bold">字段管理</h3>
+                            <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><i className="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-4">
+                            <table className="w-full text-sm text-left">
+                                <thead className="text-xs text-gray-700 uppercase bg-gray-50">
+                                    <tr>
+                                        <th className="px-3 py-2 w-[20%]">字段名称</th>
+                                        <th className="px-3 py-2 w-[45%]">字段描述 (Tooltip)</th>
+                                        <th className="px-3 py-2 w-[15%]">类型</th>
+                                        <th className="px-3 py-2 text-center w-[20%]">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {fields.map((field, index) => (
+                                        <tr key={field.id} className="border-b hover:bg-gray-50">
+                                            <td className="px-3 py-2">
+                                                <input type="text" value={field.label} onChange={(e) => updateField(index, 'label', e.target.value)} className="w-full border rounded px-2 py-1 outline-none focus:border-primary" placeholder="例如: 姓名" />
+                                            </td>
+                                            <td className="px-3 py-2">
+                                                <input type="text" value={field.tooltip || ''} onChange={(e) => updateField(index, 'tooltip', e.target.value)} className="w-full border rounded px-2 py-1 outline-none focus:border-primary" placeholder="可选" />
+                                            </td>
+                                            <td className="px-3 py-2">
+                                                <select value={field.type} onChange={(e) => updateField(index, 'type', e.target.value)} className="w-full border rounded px-2 py-1 outline-none focus:border-primary bg-white">
+                                                    <option value="text">文本 (Text)</option>
+                                                    <option value="image">图片 (Image)</option>
+                                                    <option value="date">日期 (Date)</option>
+                                                    <option value="daterange">日期范围 (DateRange)</option>
+                                                    <option value="money">金额 (Money)</option>
+                                                    <option value="progress">进度 (Progress)</option>
+                                                    <option value="tag">标签 (Tag)</option>
+                                                </select>
+                                            </td>
+                                            <td className="px-3 py-2 flex justify-center gap-2">
+                                                <button onClick={() => moveField(index, -1)} disabled={index === 0} className="text-gray-400 hover:text-primary disabled:opacity-30"><i className="fa-solid fa-arrow-up"></i></button>
+                                                <button onClick={() => moveField(index, 1)} disabled={index === fields.length - 1} className="text-gray-400 hover:text-primary disabled:opacity-30"><i className="fa-solid fa-arrow-down"></i></button>
+                                                <button onClick={() => removeField(index)} className="text-gray-400 hover:text-red-500"><i className="fa-solid fa-trash"></i></button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <button onClick={addField} className="mt-4 w-full py-2 border-2 border-dashed border-gray-300 rounded text-gray-500 hover:border-primary hover:text-primary transition">
+                                + 添加字段
+                            </button>
+                        </div>
+                        <div className="p-4 border-t bg-gray-50 flex justify-end gap-3">
+                            <button onClick={onClose} className="px-4 py-2 border rounded text-gray-600 hover:bg-gray-100">取消</button>
+                            <button onClick={handleSave} className="px-4 py-2 bg-primary text-white rounded hover:bg-primary-hover">保存配置</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function ConfigPanel({ config, setConfig, onGenerateCode, onGenerateVue, onRefresh, headers, setHeaders, collapsed, setCollapsed, savedLayouts, onSaveLayout, onLoadLayout, onDeleteLayout, onExport, onImport }) {
+            const [fieldModalOpen, setFieldModalOpen] = useState(false);
+            const addFilter = () => setConfig(p => ({ ...p, filters: [...p.filters, { id: Date.now(), label: "新筛选", type: "search", options: "" }] }));
+            const removeFilter = (id) => setConfig(p => ({ ...p, filters: p.filters.filter(f => f.id !== id) }));
+            const updateFilter = (id, field, val) => setConfig(p => ({ ...p, filters: p.filters.map(f => f.id === id ? { ...f, [field]: val } : f) }));
+
+            // Actions Management
+            const addAction = () => setConfig(p => ({ ...p, actions: [...p.actions, { key: `action_${Date.now()}`, label: "新按钮", danger: false }] }));
+            const removeAction = (key) => setConfig(p => ({ ...p, actions: p.actions.filter(a => a.key !== key) }));
+            const updateAction = (key, field, val) => setConfig(p => ({ ...p, actions: p.actions.map(a => a.key === key ? { ...a, [field]: val } : a) }));
+
+            // Column Reordering (Simple Up/Down)
+            const moveHeader = (index, direction) => {
+                const newHeaders = [...headers];
+                const targetIndex = index + direction;
+                if (targetIndex < 0 || targetIndex >= newHeaders.length) return;
+                [newHeaders[index], newHeaders[targetIndex]] = [newHeaders[targetIndex], newHeaders[index]];
+
+                // Reconstruct raw string
+                const raw = newHeaders.map(h => {
+                    let str = h.key;
+                    if (h.tooltip) str += `(${h.tooltip})`;
+                    if (h.type !== 'text') str += `[${h.type}]`;
+                    return str;
+                }).join(', ');
+                setConfig({ ...config, headersRaw: raw });
+            };
+
+            return (
+                <div className={`bg-white border-r border-gray-200 h-full flex flex-col shadow-lg z-20 transition-all duration-300 ${collapsed ? 'w-[48px]' : 'w-[360px]'}`}>
+                    <div className={`p-4 border-b bg-gray-50 flex items-center ${collapsed ? 'justify-center px-0' : 'justify-between'}`}>
+                        {!collapsed && <h2 className="text-lg font-bold text-slate-800 whitespace-nowrap"><i className="fa-solid fa-sliders text-primary mr-2"></i>配置</h2>}
+                        <button onClick={() => setCollapsed(!collapsed)} className="text-gray-500 hover:text-primary transition">
+                            <i className={`fa-solid ${collapsed ? 'fa-angles-right' : 'fa-angles-left'}`}></i>
+                        </button>
+                        {!collapsed && (
+                            <div className="flex gap-2">
+                                <div className="relative group py-2">
+                                    <div className="w-6 h-6 rounded-full bg-primary cursor-pointer border-2 border-white shadow-sm"></div>
+                                    <div className="absolute right-0 top-full pt-2 hidden group-hover:block z-50 w-40">
+                                        <div className="bg-white p-2 rounded shadow-xl border grid grid-cols-4 gap-2">
+                                            {['#1677ff', '#f5222d', '#52c41a', '#faad14', '#722ed1', '#eb2f96', '#13c2c2', '#2f54eb'].map(c => (
+                                                <div key={c} onClick={() => setConfig({ ...config, themeColor: c })} className="w-6 h-6 rounded-full cursor-pointer hover:scale-110 transition" style={{ backgroundColor: c }}></div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    {!collapsed && (
+                        <>
+                            <div className="flex-1 overflow-y-auto p-4 space-y-6">
+
+                                {/* Mode Switch */}
+                                <div className="bg-gray-100 p-1 rounded flex text-sm font-medium">
+                                    <button onClick={() => setConfig({ ...config, mode: 'table' })} className={`flex-1 py-1.5 rounded transition ${config.mode === 'table' ? 'bg-white text-primary shadow-sm' : 'text-gray-500'}`}>表格预览</button>
+                                    <button onClick={() => setConfig({ ...config, mode: 'form' })} className={`flex-1 py-1.5 rounded transition ${config.mode === 'form' ? 'bg-white text-primary shadow-sm' : 'text-gray-500'}`}>表单预览</button>
+                                </div>
+
+                                {/* 布局管理 (Persistence) */}
+                                <div className="bg-blue-50 p-3 rounded border border-blue-100">
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="block text-sm font-medium text-blue-800">布局管理</label>
+                                        <div className="flex gap-2">
+                                            <AntTooltip text="导出配置 (JSON)">
+                                                <button onClick={onExport} className="text-blue-600 hover:text-blue-800"><i className="fa-solid fa-download"></i></button>
+                                            </AntTooltip>
+                                            <AntTooltip text="导入配置">
+                                                <label className="cursor-pointer text-blue-600 hover:text-blue-800">
+                                                    <i className="fa-solid fa-upload"></i>
+                                                    <input type="file" accept=".json" className="hidden" onChange={onImport} />
+                                                </label>
+                                            </AntTooltip>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex gap-2 mb-2">
+                                        <button onClick={() => {
+                                            const name = prompt("请输入布局名称", config.title || "新布局");
+                                            if (name) onSaveLayout(name);
+                                        }} className="flex-1 bg-white border border-blue-200 text-blue-600 py-1 rounded text-xs hover:bg-blue-100 transition">
+                                            <i className="fa-regular fa-floppy-disk mr-1"></i> 保存当前
+                                        </button>
+                                    </div>
+
+                                    {savedLayouts && savedLayouts.length > 0 && (
+                                        <div className="space-y-1 max-h-32 overflow-y-auto">
+                                            {savedLayouts.map(layout => (
+                                                <div key={layout.id} className="flex justify-between items-center bg-white p-1.5 rounded border border-blue-100 group">
+                                                    <span className="text-xs text-gray-600 truncate flex-1" title={layout.name}>{layout.name}</span>
+                                                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition">
+                                                        <button onClick={() => onLoadLayout(layout)} className="text-blue-500 hover:text-blue-700" title="加载"><i className="fa-solid fa-folder-open"></i></button>
+                                                        <button onClick={() => onDeleteLayout(layout.id)} className="text-red-400 hover:text-red-600" title="删除"><i className="fa-solid fa-trash"></i></button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* 基础设置 */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">基础设置</label>
+                                    <input type="text" value={config.title} onChange={(e) => setConfig({ ...config, title: e.target.value })} className="w-full border border-gray-300 rounded px-3 py-2 text-sm mb-2 outline-none focus:border-primary" placeholder="页面标题" />
+                                    <input type="text" value={config.menuPath} onChange={(e) => setConfig({ ...config, menuPath: e.target.value })} className="w-full border border-gray-300 rounded px-3 py-2 text-sm outline-none focus:border-primary" placeholder="菜单路径" />
+
+                                    <div className="flex gap-4 mt-3">
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={config.showNewButton} onChange={(e) => setConfig({ ...config, showNewButton: e.target.checked })} className="accent-primary" />
+                                            显示新建按钮
+                                        </label>
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={config.showRowSelection} onChange={(e) => setConfig({ ...config, showRowSelection: e.target.checked })} className="accent-primary" />
+                                            显示多选框
+                                        </label>
+                                    </div>
+                                </div>
+
+                                <hr className="border-dashed border-gray-200" />
+
+                                {/* 数据卡片配置 */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">数据卡片 (多选)</label>
+                                    <div className="space-y-1 max-h-32 overflow-y-auto border border-gray-200 rounded p-2 bg-gray-50">
+                                        {headers.map(h => (
+                                            <label key={h.key} className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer hover:bg-gray-100 p-1 rounded">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={config.cardFields?.includes(h.key)}
+                                                    onChange={(e) => {
+                                                        const newFields = e.target.checked
+                                                            ? [...(config.cardFields || []), h.key]
+                                                            : (config.cardFields || []).filter(k => k !== h.key);
+                                                        setConfig({ ...config, cardFields: newFields });
+                                                    }}
+                                                    className="accent-primary"
+                                                />
+                                                {h.label}
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <hr className="border-dashed border-gray-200" />
+
+                                {/* 操作按钮配置 */}
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="block text-sm font-medium text-gray-700">操作按钮</label>
+                                        <button onClick={addAction} className="text-xs text-primary hover:underline">+ 添加</button>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {config.actions.map((a) => (
+                                            <div key={a.key} className="bg-gray-50 p-2 rounded border border-gray-200 flex items-center gap-2 group relative">
+                                                <input type="text" value={a.label} onChange={(e) => updateAction(a.key, 'label', e.target.value)} className="border border-gray-300 rounded px-2 py-1 text-xs w-20 focus:border-primary outline-none" />
+                                                <label className="flex items-center gap-1 text-xs text-gray-600 cursor-pointer select-none">
+                                                    <input type="checkbox" checked={a.danger} onChange={(e) => updateAction(a.key, 'danger', e.target.checked)} className="accent-red-500" />
+                                                    危险
+                                                </label>
+                                                <button onClick={() => removeAction(a.key)} className="ml-auto text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
+                                                    <i className="fa-solid fa-trash"></i>
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <hr className="border-dashed border-gray-200" />
+
+                                {/* 字段管理 (Visual Editor) */}
+                                <div>
+                                    <div className="flex justify-between mb-2">
+                                        <label className="block text-sm font-medium text-gray-700">字段管理</label>
+                                    </div>
+
+                                    <div className="bg-gray-50 p-3 rounded border border-gray-200 mb-2">
+                                        <div className="text-xs text-gray-500 mb-2">当前包含 {headers.length} 个字段</div>
+                                        <div className="flex flex-wrap gap-1 mb-3">
+                                            {headers.map(h => (
+                                                <span key={h.key} className="px-2 py-0.5 bg-white border rounded text-xs text-gray-600">{h.label}</span>
+                                            ))}
+                                        </div>
+                                        <button onClick={() => setFieldModalOpen(true)} className="w-full py-1.5 bg-white border border-gray-300 rounded text-sm text-primary hover:border-primary hover:bg-blue-50 transition">
+                                            <i className="fa-solid fa-pen-to-square mr-1"></i> 编辑字段 (可视化)
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <hr className="border-dashed border-gray-200" />
+
+                                {/* 筛选区域配置 */}
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="block text-sm font-medium text-gray-700">筛选区域</label>
+                                        <button onClick={addFilter} className="text-xs text-primary hover:underline">+ 添加</button>
+                                    </div>
+                                    <div className="space-y-3">
+                                        {config.filters.map((f) => (
+                                            <div key={f.id} className="bg-gray-50 p-3 rounded border border-gray-200 relative group">
+                                                <button onClick={() => removeFilter(f.id)} className="absolute top-2 right-2 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition">
+                                                    <i className="fa-solid fa-trash"></i>
+                                                </button>
+                                                <div className="grid grid-cols-2 gap-2 mb-2">
+                                                    <input type="text" value={f.label} onChange={(e) => updateFilter(f.id, 'label', e.target.value)} className="border border-gray-300 rounded px-2 py-1 text-xs focus:border-primary outline-none" />
+                                                    <select value={f.type} onChange={(e) => updateFilter(f.id, 'type', e.target.value)} className="border border-gray-300 rounded px-2 py-1 text-xs bg-white focus:border-primary outline-none">
+                                                        <option value="search">搜索框</option>
+                                                        <option value="select">下拉选择</option>
+                                                        <option value="tabs">Tag切换</option>
+                                                        <option value="daterange">日期范围</option>
+                                                    </select>
+                                                </div>
+                                                {(f.type === 'select' || f.type === 'tabs') && (
+                                                    <input type="text" value={f.options || ''} onChange={(e) => updateFilter(f.id, 'options', e.target.value)} className="w-full border border-gray-300 rounded px-2 py-1 text-xs focus:border-primary outline-none" placeholder="选项 (逗号分隔)" />
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 底部操作按钮 */}
+                            <div className="p-4 border-t bg-gray-50 space-y-3">
+                                <button onClick={onRefresh} className="w-full bg-white border border-gray-300 text-gray-700 py-2 rounded hover:border-primary hover:text-primary transition flex justify-center gap-2 text-sm">
+                                    <i className="fa-solid fa-rotate"></i> 刷新数据
+                                </button>
+                                <button onClick={() => onGenerateCode('html')} className="w-full bg-primary text-white py-2 rounded hover:bg-primary-hover transition shadow-sm flex justify-center gap-2 text-sm">
+                                    <i className="fa-solid fa-code"></i> 生成预览 (HTML)
+                                </button>
+                                <button onClick={() => onGenerateCode('vue')} className="w-full bg-green-600 text-white py-2 rounded hover:bg-green-700 transition shadow-sm flex justify-center gap-2 text-sm">
+                                    <i className="fa-brands fa-vuejs"></i> 生成代码 (Vue)
+                                </button>
+                            </div>
+                        </>
+                    )}
+                    {collapsed && (
+                        <div className="flex-1 flex flex-col items-center py-4 gap-4">
+                            <AntTooltip text="展开配置">
+                                <button onClick={() => setCollapsed(false)} className="w-8 h-8 rounded hover:bg-gray-100 flex items-center justify-center text-gray-500">
+                                    <i className="fa-solid fa-sliders"></i>
+                                </button>
+                            </AntTooltip>
+                        </div>
+                    )}
+
+                    <FieldManagerModal
+                        isOpen={fieldModalOpen}
+                        onClose={() => setFieldModalOpen(false)}
+                        headersRaw={config.headersRaw}
+                        onSave={(newRaw) => setConfig({ ...config, headersRaw: newRaw })}
+                    />
+                </div>
+            );
+        }
+
+        function App() {
+            // Initial Config
+            const defaultConfig = {
+                title: "财务汇总数据",
+                menuPath: "财务-结算-财务汇总数据",
+                filters: [{ id: 1, label: "支付时间", type: "search" }, { id: 2, label: "渠道", type: "select", options: "全部,微信,支付宝" }],
+                headersRaw: "公司名称, 头像[Image], 支付时间[Date], 进度[Progress], 实收金额(实际入账)[Money], 状态[Tag]",
+                showSummary: true,
+                showNewButton: true,
+                showRowSelection: true,
+                showRowSelection: true,
+                cardFields: [],
+                mode: 'table', // table | form
+                themeColor: '#1677ff',
+                actions: [
+                    { key: 'view', label: '查看', danger: false },
+                    { key: 'edit', label: '编辑', danger: false },
+                    { key: 'delete', label: '删除', danger: true }
+                ]
+            };
+
+            // Load from LocalStorage
+            const [config, setConfig] = useState(() => {
+                const saved = localStorage.getItem('antd-generator-config');
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    // Merge with default to ensure new fields (like actions) exist
+                    return { ...defaultConfig, ...parsed, actions: parsed.actions || defaultConfig.actions };
+                }
+                return defaultConfig;
+            });
+
+            const [mockData, setMockData] = useState([]);
+            const [modalOpen, setModalOpen] = useState(false);
+            const [generatedCode, setGeneratedCode] = useState("");
+            const [mockModal, setMockModal] = useState({ open: false, title: '' });
+            const [isConfigCollapsed, setIsConfigCollapsed] = useState(false);
+            const [savedLayouts, setSavedLayouts] = useState(() => {
+                const saved = localStorage.getItem('antd-generator-layouts');
+                return saved ? JSON.parse(saved) : [];
+            });
+
+            // Persistence for layouts
+            useEffect(() => {
+                localStorage.setItem('antd-generator-layouts', JSON.stringify(savedLayouts));
+            }, [savedLayouts]);
+
+            const handleSaveLayout = (name) => {
+                const newLayout = {
+                    id: Date.now(),
+                    name,
+                    config: { ...config },
+                    timestamp: new Date().toISOString()
+                };
+                setSavedLayouts(prev => [newLayout, ...prev]);
+                alert("布局已保存");
+            };
+
+            const handleLoadLayout = (layout) => {
+                if (confirm(`确定要加载布局 "${layout.name}" 吗？当前未保存的更改将丢失。`)) {
+                    setConfig(layout.config);
+                }
+            };
+
+            const handleDeleteLayout = (id) => {
+                if (confirm("确定要删除这个布局吗？")) {
+                    setSavedLayouts(prev => prev.filter(l => l.id !== id));
+                }
+            };
+
+            const handleExport = () => {
+                const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(config, null, 2));
+                const downloadAnchorNode = document.createElement('a');
+                downloadAnchorNode.setAttribute("href", dataStr);
+                downloadAnchorNode.setAttribute("download", `${config.title || 'config'}.json`);
+                document.body.appendChild(downloadAnchorNode); // required for firefox
+                downloadAnchorNode.click();
+                downloadAnchorNode.remove();
+            };
+
+            const handleImport = (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const importedConfig = JSON.parse(e.target.result);
+                        if (confirm("确定要导入配置吗？当前配置将被覆盖。")) {
+                            setConfig(prev => ({ ...prev, ...importedConfig }));
+                        }
+                    } catch (error) {
+                        alert("导入失败：文件格式错误");
+                    }
+                };
+                reader.readAsText(file);
+                event.target.value = ''; // Reset input
+            };
+
+            // Headers derived from config
+            const headers = useMemo(() => parseHeaders(config.headersRaw), [config.headersRaw]);
+
+            // Sync cardFields with headers
+            useEffect(() => {
+                const currentKeys = new Set(headers.map(h => h.key));
+                const validCardFields = (config.cardFields || []).filter(k => currentKeys.has(k));
+
+                if (validCardFields.length !== (config.cardFields || []).length) {
+                    setConfig(prev => ({ ...prev, cardFields: validCardFields }));
+                }
+            }, [headers]);
+
+            // Persistence
+            useEffect(() => {
+                localStorage.setItem('antd-generator-config', JSON.stringify(config));
+                // Update CSS Variable
+                document.documentElement.style.setProperty('--primary-color', config.themeColor);
+                // Simple hover effect approximation
+                document.documentElement.style.setProperty('--primary-hover', config.themeColor); // Ideally lighten
+            }, [config]);
+
+            const refreshData = () => setMockData(mockAI.generateData(headers));
+
+            useEffect(() => { refreshData(); }, [headers]);
+
+            const handleGenerateCode = (type = 'html') => {
+                try {
+                    if (type === 'vue') {
+                        const source = generateVueCode(config, headers, config.mode, mockData);
+                        setGeneratedCode(source); // Raw Vue code
+                    } else {
+                        const source = generateSourceCode(config, headers, config.mode, mockData);
+                        setGeneratedCode(wrapInHtml(source)); // Wrapped HTML
+                    }
+                    setModalOpen(true);
+                } catch (e) {
+                    console.error(e);
+                    alert("生成代码出错: " + e.message);
+                }
+            };
+
+            const handleAction = (type) => {
+                const titles = { new: '新建记录', edit: '编辑记录', view: '查看详情' };
+                setMockModal({ open: true, title: titles[type] });
+            };
+
+            return (
+                <div className="flex w-full h-full">
+                    <ConfigPanel
+                        config={config}
+                        setConfig={setConfig}
+                        onGenerateCode={handleGenerateCode}
+                        onRefresh={refreshData}
+                        headers={headers}
+                        collapsed={isConfigCollapsed}
+                        setCollapsed={setIsConfigCollapsed}
+                        savedLayouts={savedLayouts}
+                        onSaveLayout={handleSaveLayout}
+                        onLoadLayout={handleLoadLayout}
+                        onDeleteLayout={handleDeleteLayout}
+                        onExport={handleExport}
+                        onImport={handleImport}
+                    />
+
+                    <div className="flex-1 h-full bg-bg-body flex overflow-hidden">
+                        <div className="shrink-0 h-full flex">
+                            <DualSidebar menuPath={config.menuPath} />
+                        </div>
+                        <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+                            <header className="bg-white px-6 py-3 border-b border-gray-200 flex justify-between items-center shrink-0 z-10 shadow-sm">
+                                <div className="flex flex-col">
+                                    <h1 className="text-lg font-semibold text-slate-800 mb-1">{config.title}</h1>
+                                    <div className="text-xs text-gray-400 flex items-center">
+                                        {config.menuPath.split(/[-—]/).join(' / ')}
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-3 text-sm">
+                                    <button className="bg-blue-50 text-primary px-3 py-1.5 rounded hover:bg-blue-100 transition font-medium">
+                                        <i className="fa-solid fa-user-shield mr-1"></i> 超级管理员
+                                    </button>
+                                    <img src="https://api.dicebear.com/7.x/avataaars/svg?seed=Admin" className="w-8 h-8 rounded-full border" />
+                                </div>
+                            </header>
+
+                            <main className="flex-1 overflow-hidden flex flex-col">
+                                {config.mode === 'table' ? (
+                                    <TablePreview config={config} data={mockData} headers={headers} onAction={handleAction} />
+                                ) : (
+                                    <FormPreview config={config} headers={headers} />
+                                )}
+                            </main>
+                        </div>
+                    </div>
+
+                    <CodeModal isOpen={modalOpen} onClose={() => setModalOpen(false)} code={generatedCode} />
+                    <MockModal isOpen={mockModal.open} onClose={() => setMockModal({ ...mockModal, open: false })} title={mockModal.title} headers={headers} />
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+
+</html>
